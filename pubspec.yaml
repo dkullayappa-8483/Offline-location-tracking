@@ -1,0 +1,36 @@
+name: offlinetrek_gps
+description: "A pure offline GNSS satellite location finder, mathematical coordinate solver, and offline map for Android."
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Direct Hardware GNSS Satellite Receiver Location
+  geolocator: ^13.0.1
+
+  # Runtime Location Permission Handling
+  permission_handler: ^11.3.1
+
+  # Offline Local File Storage
+  path_provider: ^2.1.4
+  path: ^1.9.0
+
+  # Offline Map Rendering
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+
+  intl: ^0.19.0
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
