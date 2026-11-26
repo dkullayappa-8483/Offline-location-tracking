@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart' hide Path;
+import 'package:maplibre/maplibre.dart';
 import '../services/geocoding_service.dart';
 import '../services/offline_map_service.dart';
 
@@ -31,20 +30,36 @@ class OfflineMapView extends StatefulWidget {
 }
 
 class _OfflineMapViewState extends State<OfflineMapView> {
-  final MapController _mapController = MapController();
-  String? _tileUrlTemplate;
-  bool _isLoadingTiles = true;
-  bool _isOnlineActive = false;
-  bool _hasLocalTiles = false;
+  MapController? _mapController;
+  bool _isOnlineActive = true;
+  bool _hasCoverageAtLocation = false;
+  int _styleIndex = 0; // 0: OpenFreeMap Liberty (Vector), 1: OpenFreeMap Positron (Vector)
   Timer? _netCheckTimer;
+
+  static const List<Map<String, String>> _vectorStyles = [
+    {
+      'name': 'OpenFreeMap Liberty',
+      'url': OfflineMapService.styleLiberty,
+      'label': 'LIBERTY VECTOR',
+    },
+    {
+      'name': 'OpenFreeMap Positron',
+      'url': OfflineMapService.stylePositron,
+      'label': 'POSITRON VECTOR',
+    },
+  ];
 
   @override
   void initState() {
     super.initState();
     _isOnlineActive = widget.isOnline;
-    _initTiles();
+    OfflineMapService.instance.setNetworkOffline(!_isOnlineActive);
+    _checkCoverage();
     _checkConnectivity();
-    _netCheckTimer = Timer.periodic(const Duration(seconds: 10), (_) => _checkConnectivity());
+    _netCheckTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      _checkConnectivity();
+      _checkCoverage();
+    });
   }
 
   @override
@@ -57,29 +72,24 @@ class _OfflineMapViewState extends State<OfflineMapView> {
     try {
       final online = await GeocodingService.instance.checkInternet();
       if (mounted && online != _isOnlineActive) {
-        setState(() => _isOnlineActive = online);
+        setState(() {
+          _isOnlineActive = online;
+        });
+        OfflineMapService.instance.setNetworkOffline(!online);
       }
     } catch (_) {}
   }
 
-  Future<void> _initTiles() async {
+  Future<void> _checkCoverage() async {
     try {
-      final stats = await OfflineMapService.instance.getStorageStats();
-      final hasTiles = ((stats['count'] as int?) ?? 0) > 0;
-      final template = await OfflineMapService.instance.getTileUrlTemplate();
-      if (mounted) {
-        setState(() {
-          _hasLocalTiles = hasTiles;
-          _tileUrlTemplate = template;
-          _isLoadingTiles = false;
-        });
+      final covered = await OfflineMapService.instance.hasCoverageFor(
+        widget.latitude,
+        widget.longitude,
+      );
+      if (mounted && covered != _hasCoverageAtLocation) {
+        setState(() => _hasCoverageAtLocation = covered);
       }
-    } catch (e) {
-      debugPrint('Error initializing map tiles: $e');
-      if (mounted) {
-        setState(() => _isLoadingTiles = false);
-      }
-    }
+    } catch (_) {}
   }
 
   @override
@@ -87,86 +97,163 @@ class _OfflineMapViewState extends State<OfflineMapView> {
     super.didUpdateWidget(oldWidget);
     if (widget.isOnline != oldWidget.isOnline) {
       _isOnlineActive = widget.isOnline;
+      OfflineMapService.instance.setNetworkOffline(!_isOnlineActive);
+      _checkCoverage();
     }
-    if (widget.autoFollow &&
-        (widget.latitude != oldWidget.latitude || widget.longitude != oldWidget.longitude)) {
-      _mapController.move(
-        LatLng(widget.latitude, widget.longitude),
-        _mapController.camera.zoom,
-      );
+
+    if (widget.latitude != oldWidget.latitude || widget.longitude != oldWidget.longitude) {
+      _checkCoverage();
+
+      if (widget.autoFollow && _mapController != null) {
+        final dLat = (widget.latitude - oldWidget.latitude).abs();
+        final dLng = (widget.longitude - oldWidget.longitude).abs();
+        if (dLat > 0.00003 || dLng > 0.00003) {
+          try {
+            _mapController!.animateCamera(
+              CameraUpdate.position(
+                center: Geographic(lon: widget.longitude, lat: widget.latitude),
+              ),
+            );
+          } catch (_) {}
+        }
+      }
     }
   }
 
   void _recenter() {
-    _mapController.move(LatLng(widget.latitude, widget.longitude), 16.0);
+    try {
+      _mapController?.animateCamera(
+        CameraUpdate.position(
+          center: Geographic(lon: widget.longitude, lat: widget.latitude),
+          zoom: 15.5,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  void _zoomIn() {
+    try {
+      final currentZoom = _mapController?.camera?.zoom ?? 15.0;
+      _mapController?.animateCamera(
+        CameraUpdate.position(zoom: currentZoom + 1.0),
+      );
+    } catch (_) {}
+  }
+
+  void _zoomOut() {
+    try {
+      final currentZoom = _mapController?.camera?.zoom ?? 15.0;
+      _mapController?.animateCamera(
+        CameraUpdate.position(zoom: currentZoom - 1.0),
+      );
+    } catch (_) {}
+  }
+
+  void _viewIndiaOverview() {
+    try {
+      _mapController?.animateCamera(
+        CameraUpdate.position(
+          center: const Geographic(lon: 82.0, lat: 22.5),
+          zoom: 4.8,
+        ),
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          duration: Duration(milliseconds: 1400),
+          backgroundColor: Color(0xFF131B26),
+          content: Text(
+            'Whole India Vector Overview (Zoom 4.8)',
+            style: TextStyle(color: Color(0xFFFF9100), fontWeight: FontWeight.bold),
+          ),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  void _toggleStyle() {
+    setState(() {
+      _styleIndex = (_styleIndex + 1) % _vectorStyles.length;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(milliseconds: 1400),
+        backgroundColor: const Color(0xFF131B26),
+        content: Text(
+          'Vector Style: ${_vectorStyles[_styleIndex]['name']}',
+          style: const TextStyle(color: Color(0xFF00E5FF), fontWeight: FontWeight.bold),
+        ),
+      ),
+    );
+  }
+
+  void _toggleOnlineOffline() {
+    setState(() {
+      _isOnlineActive = !_isOnlineActive;
+    });
+    OfflineMapService.instance.setNetworkOffline(!_isOnlineActive);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(milliseconds: 1400),
+        backgroundColor: const Color(0xFF131B26),
+        content: Text(
+          _isOnlineActive
+              ? 'Map Mode: ONLINE (OpenFreeMap Vector Stream)'
+              : 'Map Mode: OFFLINE (Direct Local Storage • Zero Network)',
+          style: TextStyle(
+            color: _isOnlineActive ? const Color(0xFF00E676) : const Color(0xFF00E5FF),
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoadingTiles) {
-      return const Center(
-        child: CircularProgressIndicator(color: Color(0xFF00E5FF)),
-      );
-    }
-
-    final userLatLng = LatLng(widget.latitude, widget.longitude);
+    final currentStyle = _vectorStyles[_styleIndex];
 
     return Stack(
       children: [
-        // 1. Core Map View
-        FlutterMap(
-          mapController: _mapController,
+        // 1. Core MapLibre Vector Map Engine
+        MapLibreMap(
           options: MapOptions(
-            initialCenter: userLatLng,
-            initialZoom: 15.5,
-            minZoom: 3.0,
-            maxZoom: 18.0,
-            interactionOptions: const InteractionOptions(flags: InteractiveFlag.all),
-          ),
-          children: [
-            // A. Topographical coordinate grid (fallback background)
-            const _OfflineGridBackground(),
-
-            // B. If Online: Stream live OpenStreetMap tiles directly
-            if (_isOnlineActive)
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.offlinetrek.gps_tracker',
-                maxZoom: 18,
-                minZoom: 3,
-                errorTileCallback: (tile, error, stackTrace) {},
-              )
-            // C. If Offline: Use pre-downloaded local device storage tiles (ONLY if tiles exist on disk)
-            else if (_hasLocalTiles && _tileUrlTemplate != null)
-              TileLayer(
-                urlTemplate: _tileUrlTemplate!,
-                tileProvider: FileTileProvider(),
-                maxZoom: 18,
-                minZoom: 3,
-                errorTileCallback: (tile, error, stackTrace) {},
-              ),
-
-            // D. Accuracy Circle (visualizing precision radius in meters)
-            CircleLayer(
-              circles: [
-                CircleMarker(
-                  point: userLatLng,
-                  radius: math.max(12.0, math.min(60.0, widget.accuracy)),
-                  useRadiusInMeter: false,
-                  color: const Color(0xFF00E5FF).withOpacity(0.12),
-                  borderColor: const Color(0xFF00E5FF).withOpacity(0.4),
-                  borderStrokeWidth: 1.5,
-                ),
-              ],
+            style: MapStyle.url(currentStyle['url']!),
+            initCamera: CameraUpdate.position(
+              center: Geographic(lon: widget.longitude, lat: widget.latitude),
+              zoom: 15.0,
             ),
-
-            // E. Glowing Position Marker: EXACT POINT WHERE WE STAND
-            MarkerLayer(
+            minZoom: 2.0,
+            maxZoom: 20.0,
+          ),
+          onMapCreated: (controller) {
+            _mapController = controller;
+          },
+          children: [
+            // Exact GNSS Position Marker & Accuracy Horizon
+            WidgetLayer(
               markers: [
+                // GNSS Horizontal Accuracy Radius Indicator
                 Marker(
-                  point: userLatLng,
-                  width: 54,
-                  height: 54,
+                  point: Geographic(lon: widget.longitude, lat: widget.latitude),
+                  size: Size(
+                    math.max(28.0, math.min(100.0, widget.accuracy * 2.2)),
+                    math.max(28.0, math.min(100.0, widget.accuracy * 2.2)),
+                  ),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: const Color(0xFF00E5FF).withOpacity(0.12),
+                      border: Border.all(
+                        color: const Color(0xFF00E5FF).withOpacity(0.4),
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                ),
+                // Physical GPS Location Beacon (Pulsing radar + Heading cone)
+                Marker(
+                  point: Geographic(lon: widget.longitude, lat: widget.latitude),
+                  size: const Size(54, 54),
                   child: _StandingLocationPin(
                     heading: widget.heading,
                     accuracy: widget.accuracy,
@@ -177,26 +264,32 @@ class _OfflineMapViewState extends State<OfflineMapView> {
           ],
         ),
 
-        // 2. Map Floating Tactical Controls (Zoom In, Zoom Out, Recenter)
+        // 2. Map Floating Tactical Controls (Layer switcher, India Overview, Zoom, Recenter)
         Positioned(
           right: 12,
           top: 12,
           child: Column(
             children: [
               _MapMiniButton(
+                icon: Icons.layers,
+                color: const Color(0xFF00E676),
+                onPressed: _toggleStyle,
+              ),
+              const SizedBox(height: 8),
+              _MapMiniButton(
+                icon: Icons.public,
+                color: const Color(0xFFFF9100),
+                onPressed: _viewIndiaOverview,
+              ),
+              const SizedBox(height: 8),
+              _MapMiniButton(
                 icon: Icons.add,
-                onPressed: () => _mapController.move(
-                  _mapController.camera.center,
-                  _mapController.camera.zoom + 1,
-                ),
+                onPressed: _zoomIn,
               ),
               const SizedBox(height: 8),
               _MapMiniButton(
                 icon: Icons.remove,
-                onPressed: () => _mapController.move(
-                  _mapController.camera.center,
-                  _mapController.camera.zoom - 1,
-                ),
+                onPressed: _zoomOut,
               ),
               const SizedBox(height: 8),
               _MapMiniButton(
@@ -208,70 +301,75 @@ class _OfflineMapViewState extends State<OfflineMapView> {
           ),
         ),
 
-        // 3. Top-Left Status Pill (Shows current place name & Online/Offline mode)
+        // 3. Top-Left Status Pill (Location Title, Vector Style & Mode Toggle)
         Positioned(
           left: 12,
           top: 12,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: const Color(0xFF080D14).withOpacity(0.92),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: _isOnlineActive
-                    ? const Color(0xFF00E676).withOpacity(0.8)
-                    : const Color(0xFF00E5FF).withOpacity(0.8),
+          child: GestureDetector(
+            onTap: _toggleOnlineOffline,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF080D14).withOpacity(0.92),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: _isOnlineActive
+                      ? const Color(0xFF00E676).withOpacity(0.8)
+                      : const Color(0xFF00E5FF).withOpacity(0.8),
+                ),
+                boxShadow: const [
+                  BoxShadow(color: Colors.black54, blurRadius: 6),
+                ],
               ),
-              boxShadow: const [
-                BoxShadow(color: Colors.black54, blurRadius: 6),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _isOnlineActive ? const Color(0xFF00E676) : const Color(0xFF00E5FF),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  widget.locationTitle.isNotEmpty
-                      ? widget.locationTitle
-                      : (_isOnlineActive ? 'LIVE MAP' : 'OFFLINE GNSS MAP'),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: _isOnlineActive
-                        ? const Color(0xFF00E676).withOpacity(0.2)
-                        : const Color(0xFF00E5FF).withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    _isOnlineActive ? 'ONLINE' : 'OFFLINE',
-                    style: TextStyle(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
                       color: _isOnlineActive ? const Color(0xFF00E676) : const Color(0xFF00E5FF),
-                      fontSize: 8.5,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    widget.locationTitle.isNotEmpty
+                        ? widget.locationTitle
+                        : currentStyle['label']!,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: _isOnlineActive
+                          ? const Color(0xFF00E676).withOpacity(0.2)
+                          : const Color(0xFF00E5FF).withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      _isOnlineActive
+                          ? 'ONLINE VECTOR'
+                          : (_hasCoverageAtLocation ? 'OFFLINE VECTOR PACK' : 'OFFLINE GNSS'),
+                      style: TextStyle(
+                        color: _isOnlineActive ? const Color(0xFF00E676) : const Color(0xFF00E5FF),
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
 
-        // 4. Bottom-Left Latitude / Longitude Overlay Pill
+        // 4. Bottom-Left Latitude / Longitude Pill
         Positioned(
           left: 12,
           bottom: 12,
@@ -289,6 +387,75 @@ class _OfflineMapViewState extends State<OfflineMapView> {
                 fontSize: 10,
                 fontFamily: 'monospace',
                 fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ),
+
+        // 5. Offline Flight Mode Alert when standing outside downloaded coverage
+        if (!_isOnlineActive && !_hasCoverageAtLocation)
+          Positioned(
+            left: 14,
+            right: 14,
+            top: 55,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xF20F1722),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0x6600E5FF)),
+                boxShadow: const [
+                  BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 3)),
+                ],
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.cloud_off, color: Color(0xFF00E5FF), size: 20),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'OFFLINE FLIGHT MODE • NO DOWNLOADED VECTOR PACK',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Hardware GNSS positioning is 100% active. Download this area while online to view street names, village names, and roads offline.',
+                          style: TextStyle(color: Colors.white70, fontSize: 9.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+        // 6. Mandatory OpenFreeMap & OpenStreetMap Policy Attribution
+        Positioned(
+          right: 8,
+          bottom: 6,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: const Color(0xCC080D14),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: Colors.white24, width: 0.8),
+            ),
+            child: const Text(
+              '© OpenFreeMap • © OpenStreetMap contributors',
+              style: TextStyle(
+                color: Colors.white70,
+                fontSize: 9,
+                fontWeight: FontWeight.w500,
               ),
             ),
           ),
@@ -417,42 +584,6 @@ class _HeadingConePainter extends CustomPainter {
       ..close();
 
     canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-/// Fallback tactical coordinate grid when offline without cached tiles
-class _OfflineGridBackground extends StatelessWidget {
-  const _OfflineGridBackground();
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _GridBackgroundPainter(),
-      child: Container(),
-    );
-  }
-}
-
-class _GridBackgroundPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bgPaint = Paint()..color = const Color(0xFF0D1520);
-    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), bgPaint);
-
-    final linePaint = Paint()
-      ..color = const Color(0xFF1E2D42).withOpacity(0.4)
-      ..strokeWidth = 1.0;
-
-    const step = 40.0;
-    for (double x = 0; x < size.width; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), linePaint);
-    }
-    for (double y = 0; y < size.height; y += step) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
-    }
   }
 
   @override

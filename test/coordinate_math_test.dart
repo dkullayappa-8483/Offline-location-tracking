@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offlinetrek_gps/utils/coordinate_math.dart';
 import 'package:offlinetrek_gps/utils/offline_geocoder.dart';
-import 'package:offlinetrek_gps/utils/trilateration_math.dart';
 
 void main() {
   group('Offline Mathematical Geocoding & Geodetic Algorithms Test', () {

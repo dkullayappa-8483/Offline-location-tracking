@@ -25,9 +25,13 @@ class _HomeScreenState extends State<HomeScreen> {
   final GeocodingService _geocodingService = GeocodingService.instance;
 
   bool _isDownloadingMap = false;
+  int _downloadedResources = 0;
+  int _totalResources = 0;
   int _downloadedTiles = 0;
-  int _totalTiles = 0;
-  Map<String, dynamic> _storageStats = {'count': 0, 'sizeMb': 0.0};
+  double _downloadedMb = 0.0;
+  double _progressPercent = 0.0;
+  String _downloadingRegionName = '';
+  Map<String, dynamic> _storageStats = {'count': 0, 'sizeMb': 0.0, 'regionsCount': 0};
 
   GeocodingResult? _currentGeo;
   double? _lastResolvedLat;
@@ -80,7 +84,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_lastResolvedLat != null && _lastResolvedLng != null) {
       final dLat = (lat - _lastResolvedLat!).abs();
       final dLng = (lng - _lastResolvedLng!).abs();
-      if (dLat < 0.0001 && dLng < 0.0001 && _currentGeo != null) {
+      if (dLat < 0.0002 && dLng < 0.0002) {
         return; // Position hasn't significantly changed
       }
     }
@@ -99,7 +103,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }).catchError((_) {
       if (mounted) {
         setState(() {
-          _currentGeo = GeocodingResult.offline(OfflineGeocoder.lookup(lat, lng));
+          _currentGeo = GeocodingResult.offline(OfflineGeocoder.lookup(lat, lng), lat, lng);
           _isResolvingGeo = false;
         });
       }
@@ -137,96 +141,180 @@ class _HomeScreenState extends State<HomeScreen> {
 
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF0F1722),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
+      builder: (ctx) => SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.download_for_offline, color: Color(0xFF00E5FF), size: 22),
+                      SizedBox(width: 8),
+                      Text(
+                        'OFFLINE MAP DOWNLOAD',
+                        style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white54, size: 20),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Download maps over network to store on device. Stored maps load automatically in Flight Mode or when signals are lost.',
+                style: TextStyle(color: Colors.white70, fontSize: 11),
+              ),
+              const SizedBox(height: 12),
+
+              // Storage stats pill
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF080D14),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0x3300E5FF)),
+                ),
+                child: Row(
                   children: [
-                    const Icon(Icons.download_for_offline, color: Color(0xFF00E5FF), size: 22),
-                    const SizedBox(width: 8),
+                    const Icon(Icons.sd_storage, color: Color(0xFF00E5FF), size: 14),
+                    const SizedBox(width: 6),
                     Text(
-                      'OFFLINE MAP: ${geo.title.toUpperCase()}',
-                      style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                      'Saved Vector Packs: ${_storageStats['regionsCount'] ?? 0} (${_storageStats['count'] ?? 0} tiles • ${_storageStats['sizeMb'] ?? 0.0} MB)',
+                      style: const TextStyle(color: Colors.white70, fontSize: 10.5, fontWeight: FontWeight.bold),
                     ),
                   ],
                 ),
-                IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white54, size: 20),
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Pre-download map tiles for ${geo.full} so the map displays everywhere in zero-network wilderness.',
-              style: const TextStyle(color: Colors.white70, fontSize: 12),
-            ),
-            const SizedBox(height: 16),
-
-            // Option 1: 5 km radius
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF00E5FF),
-                  foregroundColor: const Color(0xFF080D14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  _startDownload(centerLat: lat, centerLng: lng, radiusKm: 5.0, minZoom: 12, maxZoom: 15);
-                },
-                icon: const Icon(Icons.location_city, size: 20),
-                label: Text('DOWNLOAD ${geo.title.toUpperCase()} (5 KM RADIUS)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
               ),
-            ),
+              const SizedBox(height: 14),
 
-            const SizedBox(height: 10),
-
-            // Option 2: 15 km broader region
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF00E676),
-                  side: const BorderSide(color: Color(0xFF00E676)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  _startDownload(centerLat: lat, centerLng: lng, radiusKm: 15.0, minZoom: 11, maxZoom: 14);
-                },
-                icon: const Icon(Icons.map, size: 20),
-                label: Text('DOWNLOAD ${geo.subtitle.toUpperCase()} (15 KM RADIUS)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-              ),
-            ),
-
-            const SizedBox(height: 10),
-
-            if ((_storageStats['count'] as int) > 0)
-              Center(
-                child: TextButton(
-                  onPressed: () async {
-                    await _mapService.clearOfflineTiles();
-                    _refreshStorageStats();
-                    if (ctx.mounted) Navigator.of(ctx).pop();
+              // Option 1: 5 km radius
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF00E5FF),
+                    foregroundColor: const Color(0xFF080D14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _startDownload(
+                      centerLat: lat,
+                      centerLng: lng,
+                      radiusKm: 5.0,
+                      minZoom: 10,
+                      maxZoom: 14,
+                      label: '${geo.title} (5 KM)',
+                    );
                   },
-                  child: const Text('Clear Saved Offline Tiles Cache', style: TextStyle(color: Colors.redAccent, fontSize: 12)),
+                  icon: const Icon(Icons.location_city, size: 18),
+                  label: const Text('DOWNLOAD LOCAL AREA (5 KM RADIUS • FULL STREETS)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
                 ),
               ),
-          ],
+              const SizedBox(height: 9),
+
+              // Option 2: 15 km district / city radius
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF00E676),
+                    side: const BorderSide(color: Color(0xFF00E676)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _startDownload(
+                      centerLat: lat,
+                      centerLng: lng,
+                      radiusKm: 15.0,
+                      minZoom: 9,
+                      maxZoom: 13,
+                      label: '${geo.subtitle} (15 KM)',
+                    );
+                  },
+                  icon: const Icon(Icons.map, size: 18),
+                  label: const Text('DOWNLOAD CITY / DISTRICT (15 KM RADIUS)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                ),
+              ),
+              const SizedBox(height: 9),
+
+              // Option 3: State Region (~60 km)
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFFFD600),
+                    side: const BorderSide(color: Color(0xFFFFD600)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _startDownload(
+                      centerLat: lat,
+                      centerLng: lng,
+                      radiusKm: 60.0,
+                      minZoom: 7,
+                      maxZoom: 11,
+                      label: 'State Region (~60 KM)',
+                    );
+                  },
+                  icon: const Icon(Icons.explore, size: 18),
+                  label: const Text('DOWNLOAD STATE REGION (~60 KM RADIUS)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                ),
+              ),
+              const SizedBox(height: 9),
+
+              // Option 4: Whole India Vector Overview Map
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFFF9100),
+                    side: const BorderSide(color: Color(0xFFFF9100)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _startIndiaDownload();
+                  },
+                  icon: const Icon(Icons.public, size: 18),
+                  label: const Text('DOWNLOAD WHOLE INDIA MAP (COUNTRY OVERVIEW)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              if (((_storageStats['regionsCount'] as int?) ?? 0) > 0 || ((_storageStats['count'] as int?) ?? 0) > 0)
+                Center(
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      await _mapService.clearAllOfflineRegions();
+                      _refreshStorageStats();
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 16),
+                    label: const Text('Clear All Saved Offline Vector Maps', style: TextStyle(color: Colors.redAccent, fontSize: 12)),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -238,11 +326,16 @@ class _HomeScreenState extends State<HomeScreen> {
     required double radiusKm,
     required int minZoom,
     required int maxZoom,
+    required String label,
   }) {
     setState(() {
       _isDownloadingMap = true;
+      _downloadingRegionName = label;
+      _downloadedResources = 0;
+      _totalResources = 0;
       _downloadedTiles = 0;
-      _totalTiles = 0;
+      _downloadedMb = 0.0;
+      _progressPercent = 0.0;
     });
 
     _mapService.downloadArea(
@@ -251,23 +344,30 @@ class _HomeScreenState extends State<HomeScreen> {
       radiusKm: radiusKm,
       minZoom: minZoom,
       maxZoom: maxZoom,
-      onProgress: (done, total) {
+      name: label,
+      onProgress: (info) {
         if (mounted) {
           setState(() {
-            _downloadedTiles = done;
-            _totalTiles = total;
+            _downloadedResources = info.completedResources;
+            _totalResources = info.totalResources;
+            _downloadedTiles = info.completedTiles;
+            _downloadedMb = info.sizeMb;
+            _progressPercent = info.progressPercent;
           });
         }
       },
-    ).then((_) {
+    ).then((progress) {
       if (mounted) {
         setState(() => _isDownloadingMap = false);
         _refreshStorageStats();
+        final status = progress.status;
+        final sizeMb = (status.completedResourceSize / (1024 * 1024)).toStringAsFixed(1);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: const Color(0xFF00E676),
+            duration: const Duration(seconds: 4),
             content: Text(
-              'Successfully cached $_downloadedTiles offline tiles for this zone!',
+              'Successfully saved vector map for $label!\n${status.completedTileCount} tiles, ${status.completedResourceCount} resources ($sizeMb MB). Works 100% in Flight Mode.',
               style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
             ),
           ),
@@ -276,10 +376,75 @@ class _HomeScreenState extends State<HomeScreen> {
     }).catchError((err) {
       if (mounted) {
         setState(() => _isDownloadingMap = false);
+        _refreshStorageStats();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: Colors.redAccent,
-            content: Text('Download paused: $err'),
+            duration: const Duration(seconds: 5),
+            content: Text('Download failed: $err'),
+          ),
+        );
+      }
+    });
+  }
+
+  void _startIndiaDownload() {
+    const label = 'Whole India Overview';
+    setState(() {
+      _isDownloadingMap = true;
+      _downloadingRegionName = label;
+      _downloadedResources = 0;
+      _totalResources = 0;
+      _downloadedTiles = 0;
+      _downloadedMb = 0.0;
+      _progressPercent = 0.0;
+    });
+
+    _mapService.downloadBoundingBox(
+      minLat: 6.5,
+      maxLat: 37.5,
+      minLng: 68.0,
+      maxLng: 97.5,
+      minZoom: 4,
+      maxZoom: 7,
+      name: label,
+      onProgress: (info) {
+        if (mounted) {
+          setState(() {
+            _downloadedResources = info.completedResources;
+            _totalResources = info.totalResources;
+            _downloadedTiles = info.completedTiles;
+            _downloadedMb = info.sizeMb;
+            _progressPercent = info.progressPercent;
+          });
+        }
+      },
+    ).then((progress) {
+      if (mounted) {
+        setState(() => _isDownloadingMap = false);
+        _refreshStorageStats();
+        final status = progress.status;
+        final sizeMb = (status.completedResourceSize / (1024 * 1024)).toStringAsFixed(1);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF00E676),
+            duration: const Duration(seconds: 4),
+            content: Text(
+              'Successfully saved $label vector map!\n${status.completedTileCount} tiles, ${status.completedResourceCount} resources ($sizeMb MB). Tap the globe icon to view.',
+              style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+            ),
+          ),
+        );
+      }
+    }).catchError((err) {
+      if (mounted) {
+        setState(() => _isDownloadingMap = false);
+        _refreshStorageStats();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.redAccent,
+            duration: const Duration(seconds: 5),
+            content: Text('Download failed: $err'),
           ),
         );
       }
@@ -441,7 +606,7 @@ class _HomeScreenState extends State<HomeScreen> {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (mounted) _triggerGeocoding(loc.latitude, loc.longitude);
               });
-              final geo = _currentGeo ?? GeocodingResult.offline(OfflineGeocoder.lookup(loc.latitude, loc.longitude));
+              final geo = _currentGeo ?? GeocodingResult.offline(OfflineGeocoder.lookup(loc.latitude, loc.longitude), loc.latitude, loc.longitude);
               final sunPos = CoordinateMath.calculateSolarPosition(loc.latitude, loc.longitude, DateTime.now().toUtc());
 
               return Column(
@@ -469,9 +634,34 @@ class _HomeScreenState extends State<HomeScreen> {
                           const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF00E5FF))),
                           const SizedBox(width: 12),
                           Expanded(
-                            child: Text(
-                              'Downloading Offline Tiles: $_downloadedTiles / $_totalTiles',
-                              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'Downloading Vector Map: $_downloadingRegionName (${_progressPercent.toStringAsFixed(1)}%)',
+                                  style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                                ),
+                                Text(
+                                  '$_downloadedResources / $_totalResources resources • $_downloadedTiles tiles (${_downloadedMb.toStringAsFixed(1)} MB)',
+                                  style: const TextStyle(color: Color(0xFF00E5FF), fontSize: 9.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () {
+                              _mapService.cancelActiveDownload();
+                              setState(() => _isDownloadingMap = false);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFF5252).withOpacity(0.18),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: const Color(0xFFFF5252)),
+                              ),
+                              child: const Text('CANCEL', style: TextStyle(color: Color(0xFFFF5252), fontSize: 9.5, fontWeight: FontWeight.bold)),
                             ),
                           ),
                         ],
@@ -646,21 +836,22 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               Container(
                 margin: const EdgeInsets.only(top: 2),
-                padding: const EdgeInsets.all(6),
+                padding: const EdgeInsets.all(7),
                 decoration: BoxDecoration(
-                  color: (isOnline ? const Color(0xFF00E676) : const Color(0xFF00E5FF)).withOpacity(0.15),
+                  color: (isOnline ? const Color(0xFF00E676) : const Color(0xFF00E5FF)).withOpacity(0.18),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
                   Icons.location_on,
                   color: isOnline ? const Color(0xFF00E676) : const Color(0xFF00E5FF),
-                  size: 20,
+                  size: 22,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       geo.title,
@@ -671,16 +862,16 @@ class _HomeScreenState extends State<HomeScreen> {
                         letterSpacing: 0.3,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 3),
                     Text(
                       geo.subtitle,
                       style: TextStyle(
                         color: isOnline ? const Color(0xFF00E676) : const Color(0xFF00E5FF),
-                        fontSize: 12,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 3),
                     Text(
                       '${geo.proximity} • ${geo.provider}',
                       style: const TextStyle(
@@ -694,14 +885,53 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
 
+          // Digital Plus Code Address Pill
+          if (geo.plusCode.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: const Color(0xFF080D14),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0x4D00E5FF)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.tag, color: Color(0xFF00E5FF), size: 14),
+                  const SizedBox(width: 6),
+                  const Text('DIGITAL ADDRESS: ', style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.bold)),
+                  Expanded(
+                    child: SelectableText(
+                      geo.plusCode,
+                      style: const TextStyle(color: Color(0xFF00E5FF), fontSize: 11, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
           const SizedBox(height: 12),
           const Divider(color: Colors.white10, height: 1),
           const SizedBox(height: 10),
 
           // 3. High-Precision Coordinates
-          SelectableText(
-            CoordinateMath.toDD(loc.latitude, loc.longitude),
-            style: const TextStyle(color: Color(0xFF00E5FF), fontSize: 18, fontWeight: FontWeight.w900, fontFamily: 'monospace'),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: SelectableText(
+                  CoordinateMath.toDD(loc.latitude, loc.longitude),
+                  style: const TextStyle(color: Color(0xFF00E5FF), fontSize: 18, fontWeight: FontWeight.w900, fontFamily: 'monospace'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(4)),
+                child: const Text('WGS-84', style: TextStyle(color: Colors.white70, fontSize: 9, fontWeight: FontWeight.bold)),
+              ),
+            ],
           ),
 
           const SizedBox(height: 10),

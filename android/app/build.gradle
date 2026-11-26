@@ -15,7 +15,7 @@ android {
 
     defaultConfig {
         applicationId = "com.offlinetrek.gps_tracker"
-        minSdkVersion = flutter.minSdkVersion
+        minSdkVersion = 24
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"

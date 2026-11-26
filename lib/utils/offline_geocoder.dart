@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+import 'coordinate_math.dart';
 import 'trilateration_math.dart';
 
 class GeoPlace {
@@ -22,6 +24,22 @@ class GeoPlace {
 /// Resolves human-readable City, District, State, Country, and Nearest Landmark names
 /// from GPS coordinates with ZERO internet or cellular data.
 class OfflineGeocoder {
+  /// Calculate cardinal compass direction from a reference point to user coordinates
+  static String _compassDirection(double fromLat, double fromLng, double toLat, double toLng) {
+    final dLng = (toLng - fromLng) * (math.pi / 180.0);
+    final fromLatRad = fromLat * (math.pi / 180.0);
+    final toLatRad = toLat * (math.pi / 180.0);
+
+    final y = math.sin(dLng) * math.cos(toLatRad);
+    final x = math.cos(fromLatRad) * math.sin(toLatRad) -
+        math.sin(fromLatRad) * math.cos(toLatRad) * math.cos(dLng);
+
+    final bearing = (math.atan2(y, x) * 180.0 / math.pi + 360.0) % 360.0;
+    const directions = ['North', 'North-East', 'East', 'South-East', 'South', 'South-West', 'West', 'North-West'];
+    final idx = ((bearing + 22.5) % 360 / 45.0).floor();
+    return directions[idx % 8];
+  }
+
   /// Find human-readable location name for any coordinate offline
   static Map<String, String> lookup(double lat, double lng) {
     // 1. Find nearest place in spatial catalog using Haversine distance
@@ -41,35 +59,44 @@ class OfflineGeocoder {
       }
     }
 
+    final plusCode = CoordinateMath.toPlusCode(lat, lng);
+    final dms = CoordinateMath.toDMS(lat, lng);
+
     if (nearestPlace != null) {
-      // Use the true state and country of the nearest place
       final stateName = nearestPlace.state;
       final countryName = nearestPlace.country;
       final km = (minDistance / 1000.0).toStringAsFixed(1);
+      final dir = _compassDirection(nearestPlace.lat, nearestPlace.lng, lat, lng);
 
-      if (minDistance < 6000) {
-        // Within 6 km of known town/city center
+      if (minDistance < 2500) {
+        // Within 2.5 km of known town/city center
         return {
           'title': nearestPlace.name,
           'subtitle': '$stateName, $countryName',
           'full': '${nearestPlace.name}, $stateName, $countryName',
-          'proximity': 'Within town limits (±$km km)',
+          'proximity': 'Within town limits (±$km km from center)',
+          'plusCode': plusCode,
+          'dms': dms,
         };
       } else if (minDistance < 35000) {
-        // Between 6 km and 35 km (Outskirts / Rural Mandal / Village)
+        // Between 2.5 km and 35 km (Mandal / Suburb / Village with exact direction)
         return {
-          'title': nearestPlace.name,
+          'title': '$km km $dir of ${nearestPlace.name}',
           'subtitle': '$stateName, $countryName',
-          'full': 'Near ${nearestPlace.name} (~$km km), $stateName, $countryName',
-          'proximity': '~$km km from ${nearestPlace.name}',
+          'full': '$km km $dir of ${nearestPlace.name}, $stateName, $countryName',
+          'proximity': '$km km $dir of ${nearestPlace.name}',
+          'plusCode': plusCode,
+          'dms': dms,
         };
       } else {
-        // Wilderness / Remote zone
+        // Remote / wilderness area
         return {
-          'title': '$stateName Region',
-          'subtitle': countryName,
-          'full': '$stateName (~$km km from ${nearestPlace.name}), $countryName',
-          'proximity': '~$km km from ${nearestPlace.name}',
+          'title': '$km km $dir of ${nearestPlace.name}',
+          'subtitle': '$stateName, $countryName',
+          'full': '$km km $dir of ${nearestPlace.name}, $stateName, $countryName',
+          'proximity': '$km km $dir of ${nearestPlace.name}',
+          'plusCode': plusCode,
+          'dms': dms,
         };
       }
     }
@@ -82,6 +109,8 @@ class OfflineGeocoder {
       'subtitle': 'Open Territory',
       'full': '$latHemi-$lngHemi Sector',
       'proximity': 'Global Coordinates',
+      'plusCode': plusCode,
+      'dms': dms,
     };
   }
 
@@ -98,6 +127,40 @@ class OfflineGeocoder {
     GeoPlace(name: 'Penukonda', state: 'Andhra Pradesh', country: 'India', lat: 14.0837, lng: 77.5946),
     GeoPlace(name: 'Kalyandurg', state: 'Andhra Pradesh', country: 'India', lat: 14.5517, lng: 77.1065),
     GeoPlace(name: 'Rayadurg', state: 'Andhra Pradesh', country: 'India', lat: 14.6983, lng: 76.8578),
+    GeoPlace(name: 'Gooty', state: 'Andhra Pradesh', country: 'India', lat: 15.1167, lng: 77.6333),
+    GeoPlace(name: 'Pamidi', state: 'Andhra Pradesh', country: 'India', lat: 14.9500, lng: 77.5833),
+    GeoPlace(name: 'Singanamala', state: 'Andhra Pradesh', country: 'India', lat: 14.8000, lng: 77.7167),
+    GeoPlace(name: 'Bukkarayasamudram', state: 'Andhra Pradesh', country: 'India', lat: 14.7000, lng: 77.6500),
+    GeoPlace(name: 'Raptadu', state: 'Andhra Pradesh', country: 'India', lat: 14.6167, lng: 77.6167),
+    GeoPlace(name: 'Kanaganapalle', state: 'Andhra Pradesh', country: 'India', lat: 14.4500, lng: 77.5167),
+    GeoPlace(name: 'Bathalapalle', state: 'Andhra Pradesh', country: 'India', lat: 14.5167, lng: 77.7833),
+    GeoPlace(name: 'Mudigubba', state: 'Andhra Pradesh', country: 'India', lat: 14.3333, lng: 77.9833),
+    GeoPlace(name: 'Tadimarri', state: 'Andhra Pradesh', country: 'India', lat: 14.5667, lng: 77.8667),
+    GeoPlace(name: 'Lepakshi', state: 'Andhra Pradesh', country: 'India', lat: 13.8042, lng: 77.6053),
+    GeoPlace(name: 'Chilamathur', state: 'Andhra Pradesh', country: 'India', lat: 13.8500, lng: 77.7167),
+    GeoPlace(name: 'Somandepalle', state: 'Andhra Pradesh', country: 'India', lat: 14.0167, lng: 77.6000),
+    GeoPlace(name: 'Roddam', state: 'Andhra Pradesh', country: 'India', lat: 14.0833, lng: 77.4500),
+    GeoPlace(name: 'Nallamada', state: 'Andhra Pradesh', country: 'India', lat: 14.1833, lng: 78.0167),
+    GeoPlace(name: 'OD Cheruvu', state: 'Andhra Pradesh', country: 'India', lat: 14.0500, lng: 78.1000),
+    GeoPlace(name: 'Tanakal', state: 'Andhra Pradesh', country: 'India', lat: 13.9167, lng: 78.2333),
+    GeoPlace(name: 'Gandlapenta', state: 'Andhra Pradesh', country: 'India', lat: 14.0667, lng: 78.2833),
+    GeoPlace(name: 'Talupula', state: 'Andhra Pradesh', country: 'India', lat: 14.2667, lng: 78.2667),
+    GeoPlace(name: 'Yadiki', state: 'Andhra Pradesh', country: 'India', lat: 15.0500, lng: 77.8833),
+    GeoPlace(name: 'Peddapappur', state: 'Andhra Pradesh', country: 'India', lat: 14.9333, lng: 77.8333),
+    GeoPlace(name: 'Peddavadugur', state: 'Andhra Pradesh', country: 'India', lat: 15.0333, lng: 77.6167),
+    GeoPlace(name: 'Kudair', state: 'Andhra Pradesh', country: 'India', lat: 14.7167, lng: 77.4333),
+    GeoPlace(name: 'Atmakur (Anantapur)', state: 'Andhra Pradesh', country: 'India', lat: 14.6500, lng: 77.3667),
+    GeoPlace(name: 'Beluguppa', state: 'Andhra Pradesh', country: 'India', lat: 14.7167, lng: 77.1500),
+    GeoPlace(name: 'Vajrakarur', state: 'Andhra Pradesh', country: 'India', lat: 15.0333, lng: 77.3833),
+    GeoPlace(name: 'Vidapanakal', state: 'Andhra Pradesh', country: 'India', lat: 15.1833, lng: 77.2167),
+    GeoPlace(name: 'Kundurpi', state: 'Andhra Pradesh', country: 'India', lat: 14.2500, lng: 77.0333),
+    GeoPlace(name: 'Kambadur', state: 'Andhra Pradesh', country: 'India', lat: 14.3500, lng: 77.2167),
+    GeoPlace(name: 'Amarapuram', state: 'Andhra Pradesh', country: 'India', lat: 14.1167, lng: 76.9833),
+    GeoPlace(name: 'Rolla', state: 'Andhra Pradesh', country: 'India', lat: 13.8333, lng: 77.1167),
+    GeoPlace(name: 'Agali', state: 'Andhra Pradesh', country: 'India', lat: 13.8167, lng: 77.0167),
+    GeoPlace(name: 'Gudibanda', state: 'Karnataka', country: 'India', lat: 13.6833, lng: 77.7000),
+    GeoPlace(name: 'Bagepalli', state: 'Karnataka', country: 'India', lat: 13.7833, lng: 77.7917),
+    GeoPlace(name: 'Gauribidanur', state: 'Karnataka', country: 'India', lat: 13.6125, lng: 77.5186),
     GeoPlace(name: 'Uravakonda', state: 'Andhra Pradesh', country: 'India', lat: 14.9467, lng: 77.2606),
     GeoPlace(name: 'Madakasira', state: 'Andhra Pradesh', country: 'India', lat: 13.9392, lng: 77.2714),
     GeoPlace(name: 'Gorantla', state: 'Andhra Pradesh', country: 'India', lat: 13.9881, lng: 77.7719),
